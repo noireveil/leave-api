@@ -18,10 +18,39 @@
 |
 */
 
+import fs from 'fs'
+import Application from '@ioc:Adonis/Core/Application'
 import Route from '@ioc:Adonis/Core/Route'
 
 Route.get('/', async () => {
   return { message: 'Leave Management API aktif' }
+})
+
+Route.get('/openapi.yaml', async ({ response }) => {
+  const filePath = Application.appRoot + '/docs/openapi.yaml'
+  response.header('Content-Type', 'application/yaml; charset=utf-8')
+  return fs.readFileSync(filePath, 'utf-8')
+})
+
+Route.get('/docs', async ({ response }) => {
+  const html = `<!doctype html>
+<html>
+  <head>
+    <title>Leave Management API Docs</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <script
+      id="api-reference"
+      data-url="/openapi.yaml"
+    ></script>
+    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+  </body>
+</html>`
+
+  response.header('Content-Type', 'text/html; charset=utf-8')
+  return html
 })
 
 Route.group(() => {
