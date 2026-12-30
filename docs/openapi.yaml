@@ -46,7 +46,7 @@ paths:
             example:
               name: Siti Karyawan
               email: siti@company.test
-              password: password123
+              password: admin123
       responses:
         '201':
           description: Akun employee berhasil dibuat
