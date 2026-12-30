@@ -1,0 +1,425 @@
+openapi: 3.0.0
+info:
+  title: Leave Management API
+  version: 1.0.0
+  description: >-
+    RESTful API untuk sistem manajemen cuti karyawan berbasis AdonisJS v5,
+    TypeScript, dan PostgreSQL. Mendukung autentikasi Bearer Token
+    (email/password) dan GitHub OAuth (stateless), RBAC (employee dan admin),
+    kuota cuti 12 hari per tahun yang dihitung dinamis, serta unggah bukti
+    pendukung.
+servers:
+  - url: http://localhost:3333
+    description: Local development server
+tags:
+  - name: Auth
+    description: Registrasi, login manual, GitHub OAuth, profil, dan logout
+  - name: Employee - Leave Requests
+    description: Pengajuan cuti, riwayat pribadi, dan unduh lampiran
+  - name: Admin - Leave Requests
+    description: Monitoring dan persetujuan/penolakan pengajuan cuti
+paths:
+  /api/auth/register:
+    post:
+      tags:
+        - Auth
+      summary: Register Employee
+      description: Mendaftarkan akun baru. Role otomatis dikunci ke employee.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - email
+                - password
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+            example:
+              name: Siti Karyawan
+              email: siti@company.test
+              password: password123
+      responses:
+        '201':
+          description: Akun employee berhasil dibuat
+        '422':
+          description: Validasi input gagal (misalnya email sudah terdaftar)
+  /api/auth/login:
+    post:
+      tags:
+        - Auth
+      summary: Login
+      description: Login menggunakan email dan password untuk mendapatkan Bearer Token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+            examples:
+              employee:
+                summary: Akun Demo Employee
+                value:
+                  email: employee@company.test
+                  password: admin123
+              admin:
+                summary: Akun Demo Admin
+                value:
+                  email: admin@company.test
+                  password: admin123
+      responses:
+        '200':
+          description: Login berhasil, mengembalikan data user dan data.token.token
+        '401':
+          description: Email atau password salah
+          content:
+            application/json:
+              example:
+                message: Email atau password salah
+  /api/auth/me:
+    get:
+      tags:
+        - Auth
+      summary: Cek Profil & Kuota
+      description: Mengembalikan profil user yang sedang login beserta ringkasan kuota cuti tahun berjalan.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Data profil dan kuota cuti
+        '401':
+          description: Unauthorized (token tidak ada atau sudah dicabut)
+          content:
+            application/json:
+              example:
+                errors:
+                  - message: 'E_UNAUTHORIZED_ACCESS: Unauthorized access'
+  /api/auth/logout:
+    post:
+      tags:
+        - Auth
+      summary: Logout
+      description: Mencabut Bearer Token yang sedang aktif.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Logout berhasil
+          content:
+            application/json:
+              example:
+                message: Logout berhasil
+        '401':
+          description: Unauthorized
+  /api/auth/github/redirect:
+    get:
+      tags:
+        - Auth
+      summary: GitHub OAuth Redirect
+      description: |-
+        Endpoint ini tidak dijalankan lewat tombol Send di Postman karena GitHub mengembalikan halaman login HTML.
+
+        Cara pakai:
+        1. Buka http://localhost:3333/api/auth/github/redirect langsung di browser.
+        2. Setujui otorisasi akun GitHub (scope: user:email).
+        3. GitHub akan mengarahkan ke GET /api/auth/github/callback dan server mengembalikan JSON berisi data.user (role: employee) serta data.token.token.
+        4. Salin nilai data.token.token sebagai Bearer Token untuk mengakses endpoint terproteksi.
+      responses:
+        '302':
+          description: Redirect ke halaman otorisasi GitHub
+  /api/auth/github/callback:
+    get:
+      tags:
+        - Auth
+      summary: GitHub OAuth Callback
+      description: Callback dari GitHub OAuth (stateless mode) yang mencari atau membuat user dengan role employee lalu mengembalikan token API.
+      parameters:
+        - name: code
+          in: query
+          required: true
+          description: Authorization code yang dikirim oleh GitHub
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Login GitHub berhasil, mengembalikan JSON data.user dan data.token
+  /api/leave-requests:
+    post:
+      tags:
+        - Employee - Leave Requests
+      summary: Ajukan Cuti
+      description: >-
+        Mengajukan cuti baru dengan lampiran wajib (format pdf, jpg, jpeg, atau
+        png; maksimal 2MB). Jumlah hari dihitung inklusif dalam tahun kalender
+        yang sama.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - start_date
+                - end_date
+                - reason
+                - attachment
+              properties:
+                start_date:
+                  type: string
+                  format: date
+                  example: '2026-12-28'
+                end_date:
+                  type: string
+                  format: date
+                  example: '2026-12-30'
+                reason:
+                  type: string
+                  example: Keperluan keluarga
+                attachment:
+                  type: string
+                  format: binary
+                  description: File bukti pendukung (pdf, jpg, jpeg, png; maks 2MB)
+      responses:
+        '201':
+          description: Pengajuan cuti berhasil dibuat (status pending)
+        '400':
+          description: Kuota tidak cukup atau rentang tanggal tidak valid
+          content:
+            application/json:
+              example:
+                message: 'Kuota tidak cukup. Sisa kuota tahun 2026: 6 hari'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Akses ditolak (bukan role employee)
+        '422':
+          description: Validasi field atau file attachment gagal
+  /api/leave-requests/me:
+    get:
+      tags:
+        - Employee - Leave Requests
+      summary: Lihat Pengajuan Sendiri
+      description: Menampilkan riwayat pengajuan cuti milik employee yang login beserta sisa kuota.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Daftar pengajuan cuti dan ringkasan kuota
+        '401':
+          description: Unauthorized
+        '403':
+          description: Akses ditolak (bukan role employee)
+  /api/leave-requests/{id}/attachment:
+    get:
+      tags:
+        - Employee - Leave Requests
+      summary: Download Attachment
+      description: Mengunduh file bukti pendukung. Hanya dapat diakses oleh pemilik pengajuan atau Admin.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID pengajuan cuti
+          schema:
+            type: integer
+            example: 1
+      responses:
+        '200':
+          description: File lampiran berhasil diunduh
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Unauthorized
+        '403':
+          description: Bukan pemilik pengajuan maupun Admin
+        '404':
+          description: Data pengajuan atau file tidak ditemukan
+  /api/admin/leave-requests:
+    get:
+      tags:
+        - Admin - Leave Requests
+      summary: Lihat Semua Pengajuan
+      description: >-
+        Menampilkan seluruh pengajuan cuti (khusus role admin). Jika diakses
+        oleh employee, server mengembalikan 403 Forbidden.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filter berdasarkan status pengajuan
+          schema:
+            type: string
+            enum:
+              - pending
+              - approved
+              - rejected
+      responses:
+        '200':
+          description: Daftar seluruh pengajuan cuti
+        '401':
+          description: Unauthorized
+        '403':
+          description: Akses ditolak (role bukan admin)
+          content:
+            application/json:
+              example:
+                message: Akses ditolak. Role Anda tidak memiliki izin.
+  /api/admin/leave-requests/{id}/approve:
+    patch:
+      tags:
+        - Admin - Leave Requests
+      summary: Approve Pengajuan
+      description: Menyetujui pengajuan cuti yang masih berstatus pending.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID pengajuan cuti
+          schema:
+            type: integer
+            example: 1
+      responses:
+        '200':
+          description: Pengajuan cuti disetujui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Pengajuan cuti disetujui
+                  data:
+                    $ref: '#/components/schemas/LeaveRequest'
+        '400':
+          description: Pengajuan sudah diproses sebelumnya (bukan pending)
+        '401':
+          description: Unauthorized
+        '403':
+          description: Akses ditolak (role bukan admin)
+        '404':
+          description: Pengajuan cuti tidak ditemukan
+  /api/admin/leave-requests/{id}/reject:
+    patch:
+      tags:
+        - Admin - Leave Requests
+      summary: Reject Pengajuan
+      description: Menolak pengajuan cuti yang masih berstatus pending dengan alasan penolakan opsional.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID pengajuan cuti
+          schema:
+            type: integer
+            example: 2
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rejection_reason:
+                  type: string
+            example:
+              rejection_reason: Jadwal tim sedang padat
+      responses:
+        '200':
+          description: Pengajuan cuti ditolak
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Pengajuan cuti ditolak
+                  data:
+                    $ref: '#/components/schemas/LeaveRequest'
+        '400':
+          description: Pengajuan sudah diproses sebelumnya (bukan pending)
+        '401':
+          description: Unauthorized
+        '403':
+          description: Akses ditolak (role bukan admin)
+        '404':
+          description: Pengajuan cuti tidak ditemukan
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Masukkan nilai data.token.token dari endpoint login atau callback GitHub OAuth
+  schemas:
+    LeaveRequest:
+      type: object
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: integer
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        total_days:
+          type: integer
+        reason:
+          type: string
+        attachment_path:
+          type: string
+        status:
+          type: string
+          enum:
+            - pending
+            - approved
+            - rejected
+        reviewed_by:
+          type: integer
+          nullable: true
+        reviewed_at:
+          type: string
+          format: date-time
+          nullable: true
+        rejection_reason:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
